@@ -113,8 +113,9 @@ function validateExternalUrl(rawUrl: string): URL {
 }
 
 function extractJsonBlock(raw: string): string {
-  const trimmed = raw.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const trimmed = withoutThink || raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenced) return fenced[1].trim();
   const firstBrace = trimmed.indexOf('{');
   const firstBracket = trimmed.indexOf('[');
@@ -179,14 +180,195 @@ function buildCustomAIHeaders(
   };
 }
 
-const DEFAULT_AI_TIMEOUT_MS = 120000;
+const DEFAULT_AI_TIMEOUT_MS = 300000;
 const MIN_AI_TIMEOUT_MS = 5000;
-const MAX_AI_TIMEOUT_MS = 600000;
+const MAX_AI_TIMEOUT_MS = 1800000;
 
 function resolveTimeoutMs(raw?: number): number {
   const num = Number(raw);
   if (!Number.isFinite(num) || num <= 0) return DEFAULT_AI_TIMEOUT_MS;
   return Math.min(Math.max(Math.round(num), MIN_AI_TIMEOUT_MS), MAX_AI_TIMEOUT_MS);
+}
+
+interface StreamCompletionResult {
+  content: string;
+}
+
+async function fetchOpenAICompatibleCompletion(params: {
+  endpoint: string;
+  headers: Record<string, string>;
+  model: string;
+  messages: Array<{ role: string; content: string }>;
+  expectJson?: boolean;
+  provider: 'openai-compatible' | 'ollama';
+  idleTimeoutMs: number;
+  onDelta?: (delta: string) => void;
+}): Promise<StreamCompletionResult> {
+  const execute = async (includeResponseFormat: boolean) => {
+    const bodyPayload: Record<string, unknown> = {
+      model: params.model,
+      messages: params.messages,
+      stream: true,
+    };
+    if (includeResponseFormat && params.expectJson && params.provider === 'openai-compatible') {
+      bodyPayload.response_format = { type: 'json_object' };
+    }
+
+    const controller = new AbortController();
+    let timer = setTimeout(() => controller.abort(), params.idleTimeoutMs);
+    const resetTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), params.idleTimeoutMs);
+    };
+    const clearTimer = () => clearTimeout(timer);
+
+    try {
+      const resp = await fetch(params.endpoint, {
+        method: 'POST',
+        headers: params.headers,
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+      });
+      return { resp, resetTimer, clearTimer };
+    } catch (err) {
+      clearTimer();
+      throw err;
+    }
+  };
+
+  let handle = await execute(Boolean(params.expectJson && params.provider === 'openai-compatible'));
+
+  // Some local engines (e.g., Basalt, older llama.cpp/vLLM) reject response_format with 400/422; retry once without it.
+  if (
+    !handle.resp.ok &&
+    (handle.resp.status === 400 || handle.resp.status === 422) &&
+    params.expectJson &&
+    params.provider === 'openai-compatible'
+  ) {
+    const errText = await handle.resp.text().catch(() => '');
+    handle.clearTimer();
+    handle = await execute(false);
+    void errText;
+  }
+
+  const { resp, resetTimer: resetIdleTimer, clearTimer: clearIdleTimer } = handle;
+
+  try {
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => '');
+      throw new Error(`自訂 AI 端點回應錯誤 (${resp.status}): ${text.slice(0, 300)}`);
+    }
+
+    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+    // If upstream ignored stream:true and sent normal JSON
+    if (contentType.includes('application/json') || !resp.body) {
+      const data = (await resp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const content = data?.choices?.[0]?.message?.content || '';
+      if (content && params.onDelta) params.onDelta(content);
+      return { content };
+    }
+
+    // Parse SSE stream chunk-by-chunk, resetting idle timer on every incoming chunk (including reasoning/thinking tokens)
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let content = '';
+    let sawSseData = false;
+    let rawFallback = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      resetIdleTimer();
+      const chunkText = decoder.decode(value, { stream: true });
+      rawFallback += chunkText;
+      buffer += chunkText;
+
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith(':')) continue;
+        if (!line.startsWith('data:')) continue;
+        sawSseData = true;
+        const payloadStr = line.slice(5).trim();
+        if (!payloadStr || payloadStr === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payloadStr) as {
+            choices?: Array<{
+              delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null };
+              message?: { content?: string | null };
+              text?: string | null;
+            }>;
+          };
+          const choice = parsed?.choices?.[0];
+          const deltaText =
+            typeof choice?.delta?.content === 'string'
+              ? choice.delta.content
+              : typeof choice?.message?.content === 'string'
+                ? choice.message.content
+                : typeof choice?.text === 'string'
+                  ? choice.text
+                  : '';
+          if (deltaText) {
+            content += deltaText;
+            params.onDelta?.(deltaText);
+          }
+        } catch {
+          // Ignore malformed/partial SSE event chunks
+        }
+      }
+    }
+
+    // Handle trailing buffered SSE line
+    const tail = buffer.trim();
+    if (tail.startsWith('data:')) {
+      sawSseData = true;
+      const payloadStr = tail.slice(5).trim();
+      if (payloadStr && payloadStr !== '[DONE]') {
+        try {
+          const parsed = JSON.parse(payloadStr) as {
+            choices?: Array<{
+              delta?: { content?: string | null };
+              message?: { content?: string | null };
+              text?: string | null;
+            }>;
+          };
+          const choice = parsed?.choices?.[0];
+          const deltaText = choice?.delta?.content || choice?.message?.content || choice?.text || '';
+          if (deltaText) {
+            content += deltaText;
+            params.onDelta?.(deltaText);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // If the server returned non-SSE plain JSON despite omitting content-type: application/json
+    if (!sawSseData && !content && rawFallback.trim().startsWith('{')) {
+      try {
+        const data = JSON.parse(rawFallback) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const fallbackContent = data?.choices?.[0]?.message?.content || '';
+        if (fallbackContent) {
+          content = fallbackContent;
+          params.onDelta?.(fallbackContent);
+        }
+      } catch {
+        // leave empty to trigger clear error below
+      }
+    }
+
+    return { content };
+  } finally {
+    clearIdleTimer();
+  }
 }
 
 async function runTextAI(params: {
@@ -212,42 +394,22 @@ async function runTextAI(params: {
       params.config?.model?.trim() || (provider === 'ollama' ? 'qwen2.5:14b' : 'gpt-4o-mini');
     const headers = buildCustomAIHeaders(params.config?.customHeaders, params.config?.apiToken);
 
-    const bodyPayload: Record<string, unknown> = {
+    const { content } = await fetchOpenAICompatibleCompletion({
+      endpoint,
+      headers,
       model,
       messages: [
         { role: 'system', content: params.systemInstruction },
         { role: 'user', content: params.prompt },
       ],
-      stream: false,
-    };
-    if (params.expectJson && provider === 'openai-compatible') {
-      bodyPayload.response_format = { type: 'json_object' };
+      expectJson: params.expectJson,
+      provider,
+      idleTimeoutMs: timeoutMs,
+    });
+    if (!content) {
+      throw new Error('自訂 AI 端點未回傳文字內容');
     }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(bodyPayload),
-        signal: controller.signal,
-      });
-      if (!resp.ok) {
-        const text = await resp.text().catch(() => '');
-        throw new Error(`自訂 AI 端點回應錯誤 (${resp.status}): ${text.slice(0, 300)}`);
-      }
-      const data = (await resp.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const content = data?.choices?.[0]?.message?.content;
-      if (!content) {
-        throw new Error('自訂 AI 端點未回傳文字內容');
-      }
-      return content;
-    } finally {
-      clearTimeout(timer);
-    }
+    return content;
   }
 
   // Built-in Gemini via Interactions API
@@ -289,7 +451,7 @@ async function runTextAI(params: {
 function formatErrorMessage(err: unknown): string {
   if (err instanceof Error) {
     if (err.name === 'AbortError')
-      return '連線逾時，請檢查端點狀態、模型名稱，或至「設定 → 逾時上限」提高秒數';
+      return '連線閒置逾時（長時間未收到新 Token），請檢查端點狀態、模型名稱，或至「設定 → 閒置逾時上限」提高秒數';
     return err.message;
   }
   return '發生未預期的伺服器錯誤';
@@ -563,9 +725,9 @@ ${locList || '（請自行設定）'}
 可用道具：
 ${propList || '（請自行設定）'}
 
-請回傳以下 JSON：
+請回傳以下 JSON（內容請精煉扼要，避免冗長重複）：
 {
-  "scriptMarkdown": "完整場次格式劇本（含場次標題、△動作描寫、角色台詞、情緒提示，使用 Markdown）",
+  "scriptMarkdown": "精簡場次格式劇本（含場次標題、△關鍵動作、對白，使用 Markdown）",
   "shots": [
     {
       "sceneHeading": "內景・茶館後室・夜",
@@ -979,32 +1141,17 @@ ${projectContext ? `\n【目前開啟專案脈絡】\n${projectContext}` : ''}`;
         (provider === 'ollama' ? 'qwen2.5:14b' : 'gpt-4o-mini');
 
       const timeoutMs = resolveTimeoutMs(config?.timeoutMs);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const upstream = await fetch(endpoint, {
-          method: 'POST',
-          headers: buildCustomAIHeaders(config?.customHeaders, config?.apiToken),
-          body: JSON.stringify({
-            model,
-            messages: [{ role: 'system', content: systemInstruction }, ...messages],
-            stream: false,
-          }),
-          signal: controller.signal,
-        });
-        if (!upstream.ok) {
-          throw new Error(`自訂端點錯誤 (${upstream.status})`);
-        }
-        const data = (await upstream.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        const text = data?.choices?.[0]?.message?.content || '';
-        sendEvent({ type: 'delta', text });
-        sendEvent({ type: 'done' });
-        return res.end();
-      } finally {
-        clearTimeout(timer);
-      }
+      await fetchOpenAICompatibleCompletion({
+        endpoint,
+        headers: buildCustomAIHeaders(config?.customHeaders, config?.apiToken),
+        model,
+        messages: [{ role: 'system', content: systemInstruction }, ...messages],
+        provider,
+        idleTimeoutMs: timeoutMs,
+        onDelta: (delta) => sendEvent({ type: 'delta', text: delta }),
+      });
+      sendEvent({ type: 'done' });
+      return res.end();
     }
 
     if (!geminiApiKey) {
@@ -1330,9 +1477,13 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`CineDraft Studio server listening on http://0.0.0.0:${PORT}`);
   });
+  // Allow long-running local AI streaming generations without Node cutting off the HTTP request
+  httpServer.requestTimeout = 0;
+  httpServer.headersTimeout = 0;
+  httpServer.keepAliveTimeout = 65000;
 }
 
 startServer().catch((err) => {

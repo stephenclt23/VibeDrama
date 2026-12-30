@@ -474,15 +474,38 @@ export function SettingsView({
   const [savingToken, setSavingToken] = useState(false);
   const [tokenStatusMsg, setTokenStatusMsg] = useState<{ ok: boolean; msg: string } | null>(null);
   const [timeoutSecInput, setTimeoutSecInput] = useState(() =>
-    String(Math.round((settings.timeoutMs || 120000) / 1000))
+    String(Math.round((settings.timeoutMs || 300000) / 1000))
   );
 
+  const syncTokenStatus = async (): Promise<'runtime' | 'env' | 'none' | null> => {
+    try {
+      const r = await fetch('/api/health');
+      const d = (await r.json()) as { customAiTokenSource?: 'runtime' | 'env' | 'none' };
+      if (
+        d.customAiTokenSource === 'runtime' ||
+        d.customAiTokenSource === 'env' ||
+        d.customAiTokenSource === 'none'
+      ) {
+        onCustomAiTokenSourceChange(d.customAiTokenSource);
+        return d.customAiTokenSource;
+      }
+    } catch {
+      // ignore transient network check errors
+    }
+    return null;
+  };
+
   useEffect(() => {
-    setTimeoutSecInput(String(Math.round((settings.timeoutMs || 120000) / 1000)));
+    syncTokenStatus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    setTimeoutSecInput(String(Math.round((settings.timeoutMs || 300000) / 1000)));
   }, [settings.timeoutMs]);
 
   const applyTimeoutSec = (sec: number) => {
-    const clamped = Math.min(600, Math.max(5, Math.round(sec)));
+    const clamped = Math.min(1800, Math.max(5, Math.round(sec)));
     setTimeoutSecInput(String(clamped));
     onUpdateSettings({ timeoutMs: clamped * 1000 });
   };
@@ -490,7 +513,7 @@ export function SettingsView({
   const commitTimeoutInput = () => {
     const parsed = Number(timeoutSecInput.trim());
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      setTimeoutSecInput(String(Math.round((settings.timeoutMs || 120000) / 1000)));
+      setTimeoutSecInput(String(Math.round((settings.timeoutMs || 300000) / 1000)));
       return;
     }
     applyTimeoutSec(parsed);
@@ -582,9 +605,21 @@ export function SettingsView({
         msg: `連線成功：${res.provider} / ${res.model}（延遲 ${res.latencyMs}ms）`,
       });
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '測試失敗';
+      const latestSource = await syncTokenStatus();
+      const isAuthErr =
+        rawMsg.includes('(401)') ||
+        rawMsg.toLowerCase().includes('authentication_error') ||
+        rawMsg.toLowerCase().includes('missing or wrong api key');
+      const hint =
+        isAuthErr && settings.provider !== 'gemini'
+          ? latestSource === 'none'
+            ? '（伺服器目前沒有已儲存的 Token，可能因重啟而清除；請重新輸入 Token 並點擊「儲存」，或設於 .env 的 CUSTOM_AI_API_TOKEN。）'
+            : '（請確認 Token 是否正確，或重新輸入後點擊「儲存」。）'
+          : '';
       setTestResult({
         ok: false,
-        msg: err instanceof Error ? err.message : '測試失敗',
+        msg: `${rawMsg}${hint}`,
       });
     } finally {
       setTesting(false);
@@ -827,23 +862,23 @@ export function SettingsView({
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <label className="block text-xs text-slate-600 dark:text-slate-400">
-                逾時上限（秒，5–600）
+                閒置逾時上限（秒，5–1800）
               </label>
               <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                {Math.round((settings.timeoutMs || 120000) / 1000)}s
+                {Math.round((settings.timeoutMs || 300000) / 1000)}s
               </span>
             </div>
             <input
               type="number"
               min={5}
-              max={600}
-              step={10}
+              max={1800}
+              step={30}
               value={timeoutSecInput}
               onChange={(e) => {
                 const raw = e.target.value;
                 setTimeoutSecInput(raw);
                 const parsed = Number(raw);
-                if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 5 && parsed <= 600) {
+                if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 5 && parsed <= 1800) {
                   onUpdateSettings({ timeoutMs: Math.round(parsed) * 1000 });
                 }
               }}
@@ -856,8 +891,8 @@ export function SettingsView({
               className="w-full rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100 tabular-nums focus:border-[#E5A93B] focus:outline-none"
             />
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {[60, 120, 180, 300, 600].map((sec) => {
-                const active = Math.round((settings.timeoutMs || 120000) / 1000) === sec;
+              {[60, 180, 300, 600, 900, 1800].map((sec) => {
+                const active = Math.round((settings.timeoutMs || 300000) / 1000) === sec;
                 return (
                   <button
                     key={sec}
@@ -874,6 +909,9 @@ export function SettingsView({
                 );
               })}
             </div>
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              已啟用串流接收：只要本地模型持續輸出 Token，計時器會自動重置，不易因總生成時間較長而逾時。
+            </p>
           </div>
         </div>
 

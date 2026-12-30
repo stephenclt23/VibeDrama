@@ -306,7 +306,7 @@ export function ScriptStoryboardView({
             onChange={(e) => setShotCount(Number(e.target.value))}
             className="rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-2.5 py-2 font-mono text-xs text-slate-800 dark:text-slate-200 focus:border-[#E5A93B] focus:outline-none"
           >
-            {[6, 8, 10, 12].map((n) => (
+            {[4, 6, 8, 10, 12].map((n) => (
               <option key={n} value={n}>
                 {n} 個分鏡
               </option>
