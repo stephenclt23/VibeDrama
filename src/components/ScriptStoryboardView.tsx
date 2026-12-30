@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   LayoutGrid,
   List,
   Loader2,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   Wand2,
 } from 'lucide-react';
@@ -16,8 +18,14 @@ import type {
   DramaProject,
   Episode,
   ShotItem,
+  StudioView,
 } from '../types';
 import { buildApiConfig, postJson } from '../lib/api';
+import {
+  buildScriptDigestFromProject,
+  mergeExtractedBible,
+  type ExtractedBiblePayload,
+} from '../lib/bibleExtractor';
 import { MediaThumb } from './MediaThumb';
 
 interface ScriptStoryboardViewProps {
@@ -27,6 +35,7 @@ interface ScriptStoryboardViewProps {
   onSelectEpisode: (id: string) => void;
   onUpdateProject: (updater: (prev: DramaProject) => DramaProject) => void;
   onCreateSnapshotBeforeChange: (label: string, note: string) => void;
+  onNavigate?: (view: StudioView) => void;
 }
 
 const CAMERA_MOTIONS: Array<{ value: CameraMotion; label: string }> = [
@@ -44,14 +53,68 @@ export function ScriptStoryboardView({
   onSelectEpisode,
   onUpdateProject,
   onCreateSnapshotBeforeChange,
+  onNavigate,
 }: ScriptStoryboardViewProps) {
   const [viewMode, setViewMode] = useState<'grid' | 'table' | 'script'>('grid');
   const [shotCount, setShotCount] = useState(8);
   const [generating, setGenerating] = useState(false);
+  const [extractingBible, setExtractingBible] = useState(false);
+  const [bibleReadyBanner, setBibleReadyBanner] = useState(false);
   const [rewritingId, setRewritingId] = useState<string | null>(null);
   const [rewriteNotes, setRewriteNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  const handleExtractBible = async () => {
+    const scriptText = buildScriptDigestFromProject(project);
+    if (!scriptText) {
+      setError('目前尚無可供分析的劇本或分鏡內容，請先輸入大綱、劇本或生成分鏡。');
+      return;
+    }
+    setExtractingBible(true);
+    setError('');
+    setNotice('');
+    setBibleReadyBanner(false);
+    try {
+      const res = await postJson<{
+        ok: boolean;
+        data: ExtractedBiblePayload;
+      }>('/api/ai/extract-bible', {
+        projectTitle: project.title,
+        logline: project.logline,
+        visualStyle: project.visualStyle,
+        worldBackground: project.worldBackground,
+        scriptText,
+        existingCharacters: project.characters.map((c) => c.name),
+        existingLocations: project.locations.map((l) => l.name),
+        existingProps: project.props.map((p) => p.name),
+        config: buildApiConfig(settings),
+      });
+
+      let counts = { addedChars: 0, addedLocs: 0, addedProps: 0, updatedCount: 0 };
+      onUpdateProject((prev) => {
+        const merged = mergeExtractedBible(prev, res.data || {});
+        counts = {
+          addedChars: merged.addedChars,
+          addedLocs: merged.addedLocs,
+          addedProps: merged.addedProps,
+          updatedCount: merged.updatedCount,
+        };
+        return merged.nextProject;
+      });
+
+      setBibleReadyBanner(true);
+      setNotice(
+        `已從劇本生成並同步至「角色場地道具」：新增 ${counts.addedChars} 位角色、${counts.addedLocs} 個場地、${counts.addedProps} 件道具${
+          counts.updatedCount > 0 ? `（並補齊 ${counts.updatedCount} 項既有欄位）` : ''
+        }。`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '生成角色場地道具失敗');
+    } finally {
+      setExtractingBible(false);
+    }
+  };
 
   const episode: Episode | undefined =
     project.episodes.find((ep) => ep.id === activeEpisodeId) || project.episodes[0];
@@ -300,7 +363,20 @@ export function ScriptStoryboardView({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExtractBible}
+            disabled={extractingBible || generating}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5A93B]/60 bg-[#E5A93B]/14 px-3.5 py-2 text-xs font-medium text-[#784F00] transition-colors hover:bg-[#E5A93B]/25 disabled:opacity-50 dark:text-[#FCE7B2] whitespace-nowrap shrink-0"
+          >
+            {extractingBible ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            <span>{extractingBible ? '提取設定中…' : '生成角色場地道具'}</span>
+          </button>
           <select
             value={shotCount}
             onChange={(e) => setShotCount(Number(e.target.value))}
@@ -315,7 +391,7 @@ export function ScriptStoryboardView({
           <button
             type="button"
             onClick={handleGenerateEpisode}
-            disabled={generating}
+            disabled={generating || extractingBible}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93B] px-4 py-2 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F0BC55] disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             {generating ? (
@@ -380,10 +456,24 @@ export function ScriptStoryboardView({
             ))}
           </div>
 
-          <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
             <span>{episode.shots.length} 鏡</span>
             <span aria-hidden="true">·</span>
             <span>預估總長 {totalDur} 秒</span>
+            <span aria-hidden="true">·</span>
+            {onNavigate ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('bible')}
+                className="text-slate-700 underline-offset-2 hover:text-[#9A6700] hover:underline dark:text-slate-300 dark:hover:text-[#E5A93B] whitespace-nowrap"
+              >
+                角色 {project.characters.length} · 場地 {project.locations.length} · 道具 {project.props.length}
+              </button>
+            ) : (
+              <span>
+                角色 {project.characters.length} · 場地 {project.locations.length} · 道具 {project.props.length}
+              </span>
+            )}
             <button
               type="button"
               onClick={handleAddShot}
@@ -397,8 +487,18 @@ export function ScriptStoryboardView({
       </div>
 
       {notice && (
-        <div className="rounded-lg border border-[#E5A93B]/30 bg-[#E5A93B]/14 dark:bg-[#E5A93B]/10 px-4 py-2.5 text-xs text-[#784F00] dark:text-[#FDECC4]">
-          {notice}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5A93B]/30 bg-[#E5A93B]/14 dark:bg-[#E5A93B]/10 px-4 py-2.5 text-xs text-[#784F00] dark:text-[#FDECC4]">
+          <span>{notice}</span>
+          {bibleReadyBanner && onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('bible')}
+              className="inline-flex items-center gap-1 font-semibold underline-offset-2 hover:underline whitespace-nowrap shrink-0"
+            >
+              <span>前往角色場地道具</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
       {error && (

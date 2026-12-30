@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Loader2, Plus, Trash2, Upload, Wand2 } from 'lucide-react';
+import { Loader2, Plus, Sparkles, Trash2, Upload, Wand2 } from 'lucide-react';
 import {
   VOICE_OPTIONS,
   type AIProviderSettings,
@@ -12,6 +12,11 @@ import {
   type VoiceName,
 } from '../types';
 import { buildApiConfig, buildPatchedComfyWorkflow, postJson } from '../lib/api';
+import {
+  buildScriptDigestFromProject,
+  mergeExtractedBible,
+  type ExtractedBiblePayload,
+} from '../lib/bibleExtractor';
 import { MediaThumb } from './MediaThumb';
 
 interface BibleViewProps {
@@ -33,11 +38,68 @@ export function BibleView({
 }: BibleViewProps) {
   const [tab, setTab] = useState<BibleTab>('character');
   const [enriching, setEnriching] = useState(false);
+  const [extracting, setExtracting] = useState(false);
   const [comfyBusyId, setComfyBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const uploadTargetRef = useRef<{ kind: BibleTab; id: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleExtractFromScript = async () => {
+    const scriptText = buildScriptDigestFromProject(project);
+    if (!scriptText) {
+      setError('目前專案的「劇本與分鏡」尚未有內容，請先匯入或生成劇本後再提取。');
+      return;
+    }
+    setExtracting(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await postJson<{
+        ok: boolean;
+        data: ExtractedBiblePayload;
+      }>('/api/ai/extract-bible', {
+        projectTitle: project.title,
+        logline: project.logline,
+        visualStyle: project.visualStyle,
+        worldBackground: project.worldBackground,
+        scriptText,
+        existingCharacters: project.characters.map((c) => c.name),
+        existingLocations: project.locations.map((l) => l.name),
+        existingProps: project.props.map((p) => p.name),
+        config: buildApiConfig(settings),
+      });
+
+      let counts = { addedChars: 0, addedLocs: 0, addedProps: 0, updatedCount: 0 };
+      onUpdateProject((prev) => {
+        const merged = mergeExtractedBible(prev, res.data || {});
+        counts = {
+          addedChars: merged.addedChars,
+          addedLocs: merged.addedLocs,
+          addedProps: merged.addedProps,
+          updatedCount: merged.updatedCount,
+        };
+        return merged.nextProject;
+      });
+
+      setNotice(
+        `已依據劇本完成提取：新增 ${counts.addedChars} 位角色、${counts.addedLocs} 個場地、${counts.addedProps} 件道具${
+          counts.updatedCount > 0 ? `（並補齊 ${counts.updatedCount} 項既有條目欄位，保留原參考圖）` : ''
+        }。`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '從劇本提取設定失敗');
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const activeTabCount =
+    tab === 'character'
+      ? project.characters.length
+      : tab === 'location'
+        ? project.locations.length
+        : project.props.length;
 
   const handleEnrichPrompts = async () => {
     setEnriching(true);
@@ -295,8 +357,21 @@ export function BibleView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={handleExtractFromScript}
+            disabled={extracting}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5A93B]/60 bg-[#E5A93B]/14 px-3.5 py-2 text-xs font-medium text-[#784F00] transition-colors hover:bg-[#E5A93B]/25 disabled:opacity-50 dark:text-[#FCE7B2] whitespace-nowrap shrink-0"
+          >
+            {extracting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            <span>{extracting ? '從劇本提取中…' : '從劇本提取設定'}</span>
+          </button>
+          <button
+            type="button"
             onClick={handleEnrichPrompts}
-            disabled={enriching}
+            disabled={enriching || activeTabCount === 0}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-white/12 px-3.5 py-2 text-xs text-slate-800 dark:text-slate-200 transition-colors hover:border-[#E5A93B]/50 hover:text-[#9A6700] dark:hover:text-[#E5A93B] disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             {enriching ? (
@@ -328,8 +403,43 @@ export function BibleView({
         </div>
       )}
 
+      {/* Empty state for script-first workflow */}
+      {activeTabCount === 0 && (
+        <div className="rounded-xl border border-dashed border-slate-300 dark:border-white/12 bg-white/70 dark:bg-[#12161D]/60 px-6 py-12 text-center space-y-3">
+          <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+            尚未建立任何{tab === 'character' ? '角色' : tab === 'location' ? '場地' : '道具'}設定
+          </p>
+          <p className="mx-auto max-w-md text-xs text-slate-600 dark:text-slate-400">
+            可直接依據「劇本與分鏡」中的劇情、對白與鏡頭自動提取角色、場地與關鍵道具，並產生 ComfyUI 英文提示詞（不會覆蓋既有參考圖）。
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={handleExtractFromScript}
+              disabled={extracting}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93B] px-4 py-2 text-xs font-semibold text-[#111215] hover:bg-[#F0BC55] disabled:opacity-50"
+            >
+              {extracting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{extracting ? '從劇本提取中…' : '從劇本自動提取全部設定'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={addItem}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-white/12 px-4 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/5 dark:hover:bg-white/6"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>手動新增</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Characters */}
-      {tab === 'character' && (
+      {tab === 'character' && project.characters.length > 0 && (
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
           {project.characters.map((char) => (
             <article
@@ -498,7 +608,7 @@ export function BibleView({
       )}
 
       {/* Locations */}
-      {tab === 'location' && (
+      {tab === 'location' && project.locations.length > 0 && (
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
           {project.locations.map((loc) => (
             <article
@@ -616,7 +726,7 @@ export function BibleView({
       )}
 
       {/* Props */}
-      {tab === 'prop' && (
+      {tab === 'prop' && project.props.length > 0 && (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {project.props.map((prop) => (
             <article

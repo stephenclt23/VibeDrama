@@ -831,6 +831,100 @@ app.post('/api/ai/generate-bible-prompts', async (req: Request, res: Response) =
   }
 });
 
+// ---------- 5.5 Extract Characters, Locations & Props From Script ----------
+app.post('/api/ai/extract-bible', async (req: Request, res: Response) => {
+  try {
+    const {
+      projectTitle,
+      logline,
+      visualStyle,
+      worldBackground,
+      scriptText,
+      existingCharacters = [],
+      existingLocations = [],
+      existingProps = [],
+      config,
+    } = req.body as {
+      projectTitle?: string;
+      logline?: string;
+      visualStyle?: string;
+      worldBackground?: string;
+      scriptText?: string;
+      existingCharacters?: string[];
+      existingLocations?: string[];
+      existingProps?: string[];
+      config?: CustomAIConfigPayload;
+    };
+
+    const content = (scriptText || '').trim();
+    if (!content) {
+      return res.status(400).json({ error: '目前專案沒有可分析的劇本或分鏡內容' });
+    }
+
+    const cappedScript = content.slice(0, 18000);
+    const systemInstruction =
+      '你是資深影視統籌編劇與美術指導。請嚴格依據提供的劇本與分鏡內容，提取實際出場或被提及的重要「角色」「場地」「道具」，並為每一項產生簡潔設定與可直接用於 ComfyUI 的英文 visualPrompt / negativePrompt。切勿憑空捏造劇本未出現的元素。只回傳合法 JSON。';
+
+    const prompt = `劇名：${projectTitle || '未命名短劇'}
+故事核心：${logline || '（無）'}
+視覺風格：${visualStyle || '写实电影'}
+時代背景：${worldBackground || '（無）'}
+既有角色（可跳過重複或補齊缺漏資訊）：${existingCharacters.join('、') || '無'}
+既有場地（可跳過重複或補齊缺漏資訊）：${existingLocations.join('、') || '無'}
+既有道具（可跳過重複或補齊缺漏資訊）：${existingProps.join('、') || '無'}
+
+劇本與分鏡內容：
+${cappedScript}
+
+請回傳以下 JSON（內容精煉扼要，避免冗長）：
+{
+  "characters": [
+    {
+      "name": "角色名稱",
+      "role": "角色定位（例如：女主角、男主角、反派）",
+      "age": "年齡或年齡層",
+      "appearance": "外型特徵",
+      "outfit": "服裝造型",
+      "personality": "個性關鍵字",
+      "voicePersona": "聲音氣質",
+      "suggestedVoice": "Kore | Zephyr | Charon | Fenrir | Puck",
+      "visualPrompt": "English portrait prompt for ComfyUI matching visualStyle",
+      "negativePrompt": "lowres, blurry, watermark, text, deformed"
+    }
+  ],
+  "locations": [
+    {
+      "name": "場地名稱",
+      "timeOfDay": "時段（日/夜/黃昏）",
+      "mood": "氛圍關鍵字",
+      "description": "空間與光影特徵",
+      "visualPrompt": "English environment prompt for ComfyUI matching visualStyle",
+      "negativePrompt": "lowres, blurry, watermark, text"
+    }
+  ],
+  "props": [
+    {
+      "name": "道具名稱",
+      "material": "材質與外觀",
+      "significance": "劇情用途與象徵",
+      "visualPrompt": "English prop close-up prompt for ComfyUI matching visualStyle",
+      "negativePrompt": "lowres, blurry, watermark, text"
+    }
+  ]
+}`;
+
+    const raw = await runTextAI({
+      config,
+      systemInstruction,
+      prompt,
+      expectJson: true,
+    });
+    res.json({ ok: true, data: JSON.parse(extractJsonBlock(raw)) });
+  } catch (err) {
+    res.status(502).json({ error: formatErrorMessage(err) });
+  }
+});
+
 // ---------- 6. Multilingual Subtitle Translation (#13) ----------
 app.post('/api/ai/translate-subtitles', async (req: Request, res: Response) => {
   try {

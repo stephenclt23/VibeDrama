@@ -693,6 +693,7 @@ export default function App() {
                   onSelectEpisode={setActiveEpisodeId}
                   onUpdateProject={handleUpdateProject}
                   onCreateSnapshotBeforeChange={(label, note) => handleCreateSnapshot(label, note)}
+                  onNavigate={setActiveView}
                 />
               )}
 
