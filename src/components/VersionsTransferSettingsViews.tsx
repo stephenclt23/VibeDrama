@@ -21,12 +21,7 @@ import {
   type LanguageCode,
   type ProjectVersion,
 } from '../types';
-import {
-  buildApiConfig,
-  getSessionCustomAiToken,
-  postJson,
-  setSessionCustomAiToken,
-} from '../lib/api';
+import { buildApiConfig, postJson } from '../lib/api';
 import type { ThemeMode } from '../lib/storage';
 import {
   generateProjectMarkdown,
@@ -456,7 +451,8 @@ export function TransferView({
 interface SettingsViewProps {
   settings: AIProviderSettings;
   geminiConfigured: boolean;
-  customAiTokenConfigured: boolean;
+  customAiTokenSource: 'runtime' | 'env' | 'none';
+  onCustomAiTokenSourceChange: (source: 'runtime' | 'env' | 'none') => void;
   theme: ThemeMode;
   onUpdateSettings: (patch: Partial<AIProviderSettings>) => void;
   onChangeTheme: (theme: ThemeMode) => void;
@@ -465,25 +461,93 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   geminiConfigured,
-  customAiTokenConfigured,
+  customAiTokenSource,
+  onCustomAiTokenSourceChange,
   theme,
   onUpdateSettings,
   onChangeTheme,
 }: SettingsViewProps) {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
-  const [tokenInput, setTokenInput] = useState(() => getSessionCustomAiToken());
+  const [tokenInput, setTokenInput] = useState('');
   const [showToken, setShowToken] = useState(false);
+  const [savingToken, setSavingToken] = useState(false);
+  const [tokenStatusMsg, setTokenStatusMsg] = useState<{ ok: boolean; msg: string } | null>(null);
 
-  const handleTokenChange = (value: string) => {
-    setTokenInput(value);
-    setSessionCustomAiToken(value);
+  const saveTokenToServer = async (rawToken: string) => {
+    const res = await postJson<{
+      ok: boolean;
+      customAiTokenSource: 'runtime' | 'env' | 'none';
+    }>('/api/settings/custom-ai-token', { token: rawToken });
+    onCustomAiTokenSourceChange(res.customAiTokenSource);
+    setTokenInput('');
+    setShowToken(false);
+  };
+
+  const handleSaveToken = async () => {
+    if (!tokenInput.trim() || savingToken) return;
+    setSavingToken(true);
+    setTokenStatusMsg(null);
+    try {
+      await saveTokenToServer(tokenInput.trim());
+      setTokenStatusMsg({
+        ok: true,
+        msg: '已安全儲存至伺服器記憶體，重新整理頁面不會遺失。',
+      });
+    } catch (err) {
+      setTokenStatusMsg({
+        ok: false,
+        msg: err instanceof Error ? err.message : '儲存 Token 失敗',
+      });
+    } finally {
+      setSavingToken(false);
+    }
+  };
+
+  const handleClearToken = async () => {
+    setTokenInput('');
+    setShowToken(false);
+    if (customAiTokenSource !== 'runtime' || savingToken) return;
+    setSavingToken(true);
+    setTokenStatusMsg(null);
+    try {
+      const resp = await fetch('/api/settings/custom-ai-token', { method: 'DELETE' });
+      const data = (await resp.json().catch(() => ({}))) as {
+        customAiTokenSource?: 'runtime' | 'env' | 'none';
+        error?: string;
+      };
+      if (!resp.ok) {
+        throw new Error(data.error || `清除失敗 (HTTP ${resp.status})`);
+      }
+      onCustomAiTokenSourceChange(data.customAiTokenSource || 'none');
+      setTokenStatusMsg({
+        ok: true,
+        msg:
+          data.customAiTokenSource === 'env'
+            ? '已清除介面輸入的 Token，目前改回使用伺服器 .env Token。'
+            : '已清除伺服器暫存的 Token。',
+      });
+    } catch (err) {
+      setTokenStatusMsg({
+        ok: false,
+        msg: err instanceof Error ? err.message : '清除 Token 失敗',
+      });
+    } finally {
+      setSavingToken(false);
+    }
   };
 
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
     try {
+      if (settings.provider !== 'gemini' && tokenInput.trim()) {
+        await saveTokenToServer(tokenInput.trim());
+        setTokenStatusMsg({
+          ok: true,
+          msg: '已自動儲存至伺服器記憶體，重新整理頁面不會遺失。',
+        });
+      }
       const res = await postJson<{
         ok: boolean;
         latencyMs?: number;
@@ -617,51 +681,75 @@ export function SettingsView({
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label className="block text-xs text-slate-600 dark:text-slate-400">
-                  Bearer Token（選填・僅保留於本次分頁記憶體）
+                  Bearer Token（選填・儲存於伺服器記憶體）
                 </label>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {tokenInput.trim()
-                    ? '使用上方輸入的 Token'
-                    : customAiTokenConfigured
-                      ? '留空時使用伺服器 .env Token'
+                  {customAiTokenSource === 'runtime'
+                    ? '已儲存（重新整理不會遺失）'
+                    : customAiTokenSource === 'env'
+                      ? '使用伺服器 .env Token'
                       : '未設定 Token'}
                 </span>
               </div>
-              <div className="relative flex items-center">
-                <input
-                  type={showToken ? 'text' : 'password'}
-                  value={tokenInput}
-                  onChange={(e) => handleTokenChange(e.target.value)}
-                  placeholder="sk-... 或自訂閘道 Token（自動附加 Authorization: Bearer）"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="w-full rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] py-2 pl-3 pr-20 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-[#E5A93B] focus:outline-none"
-                />
-                <div className="absolute right-2 flex items-center gap-1">
-                  {tokenInput && (
-                    <button
-                      type="button"
-                      onClick={() => handleTokenChange('')}
-                      aria-label="清除 Token"
-                      title="清除 Token"
-                      className="rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+              <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                <div className="relative flex flex-1 items-center min-w-[200px]">
+                  <input
+                    type={showToken ? 'text' : 'password'}
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    placeholder={
+                      customAiTokenSource === 'runtime'
+                        ? '已設定 Token（輸入新值可覆蓋）'
+                        : 'sk-... 或自訂閘道 Token（自動附加 Authorization: Bearer）'
+                    }
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] py-2 pl-3 pr-10 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-[#E5A93B] focus:outline-none"
+                  />
                   <button
                     type="button"
                     onClick={() => setShowToken((v) => !v)}
                     aria-label={showToken ? '隱藏 Token' : '顯示 Token'}
                     title={showToken ? '隱藏 Token' : '顯示 Token'}
-                    className="rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
+                    className="absolute right-2 rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
                   >
                     {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleSaveToken}
+                  disabled={!tokenInput.trim() || savingToken}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#E5A93B] px-3 py-2 text-xs font-semibold text-[#111215] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                >
+                  {savingToken ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                  儲存
+                </button>
+                {(tokenInput || customAiTokenSource === 'runtime') && (
+                  <button
+                    type="button"
+                    onClick={handleClearToken}
+                    disabled={savingToken}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-rose-400/70 hover:text-rose-600 dark:hover:text-rose-300 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    清除
+                  </button>
+                )}
               </div>
+              {tokenStatusMsg && (
+                <p
+                  className={`mt-1.5 text-[11px] ${
+                    tokenStatusMsg.ok
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-rose-700 dark:text-rose-400'
+                  }`}
+                >
+                  {tokenStatusMsg.msg}
+                </p>
+              )}
               <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                為保護金鑰，此欄位不會寫入瀏覽器本地儲存，重新整理頁面後需重新輸入；若需長期保存，請改設於伺服器 <code className="font-mono">CUSTOM_AI_API_TOKEN</code> 環境變數。
+                Token 僅暫存於伺服器記憶體，不會寫入瀏覽器本地儲存，重新整理頁面後仍有效；若需重啟伺服器或 Docker 容器後仍保留，請設於 <code className="font-mono">CUSTOM_AI_API_TOKEN</code>。
               </p>
             </div>
             <div>

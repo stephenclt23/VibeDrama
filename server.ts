@@ -32,9 +32,33 @@ app.use(express.json({ limit: '25mb' }));
 // Shared Gemini clients (server-side only; free/standard-tier models)
 const geminiApiKey = process.env.GEMINI_API_KEY || '';
 // Optional Bearer token for OpenAI-compatible / authenticated Ollama endpoints (server-side only)
-const customAiApiToken = (process.env.CUSTOM_AI_API_TOKEN || process.env.OPENAI_API_KEY || '')
+const envCustomAiApiToken = (process.env.CUSTOM_AI_API_TOKEN || process.env.OPENAI_API_KEY || '')
   .replace(/^Bearer\s+/i, '')
   .trim();
+// UI-entered token kept in server memory so it survives browser refreshes without being stored in browser storage
+let runtimeCustomAiToken = '';
+
+function getActiveCustomAiToken(): string {
+  return runtimeCustomAiToken || envCustomAiApiToken;
+}
+
+function getCustomAiTokenSource(): 'runtime' | 'env' | 'none' {
+  if (runtimeCustomAiToken) return 'runtime';
+  if (envCustomAiApiToken) return 'env';
+  return 'none';
+}
+
+function isSameOriginRequest(req: Request): boolean {
+  const origin = req.get('origin');
+  if (!origin) return true;
+  const host = (req.get('x-forwarded-host')?.split(',')[0] || req.get('host') || '').trim();
+  if (!host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
 const ai = new GoogleGenAI({
   apiKey: geminiApiKey,
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
@@ -145,7 +169,7 @@ function buildCustomAIHeaders(
 ): Record<string, string> {
   const sanitized = safeHeaderRecord(customHeaders);
   const hasAuthHeader = Object.keys(sanitized).some((k) => k.toLowerCase() === 'authorization');
-  const resolvedToken = sanitizeBearerToken(requestApiToken) || customAiApiToken;
+  const resolvedToken = sanitizeBearerToken(requestApiToken) || getActiveCustomAiToken();
   if (!hasAuthHeader && resolvedToken) {
     sanitized.Authorization = `Bearer ${resolvedToken}`;
   }
@@ -262,12 +286,47 @@ function formatErrorMessage(err: unknown): string {
 
 // ---------- Health & Diagnostics ----------
 app.get('/api/health', (_req: Request, res: Response) => {
+  const tokenSource = getCustomAiTokenSource();
   res.json({
     ok: true,
     geminiConfigured: Boolean(geminiApiKey),
-    customAiTokenConfigured: Boolean(customAiApiToken),
+    customAiTokenConfigured: tokenSource !== 'none',
+    customAiTokenSource: tokenSource,
     availableTextModels: Array.from(ALLOWED_GEMINI_TEXT_MODELS),
     availableTtsModels: Array.from(ALLOWED_GEMINI_TTS_MODELS),
+  });
+});
+
+app.post('/api/settings/custom-ai-token', (req: Request, res: Response) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ ok: false, error: '不允許跨來源修改伺服器設定' });
+  }
+  const rawToken = req.body?.token;
+  if (typeof rawToken !== 'string') {
+    return res.status(400).json({ ok: false, error: 'Token 必須為文字格式' });
+  }
+  if (rawToken.length > 4096) {
+    return res.status(400).json({ ok: false, error: 'Token 長度超過上限' });
+  }
+  runtimeCustomAiToken = sanitizeBearerToken(rawToken);
+  const tokenSource = getCustomAiTokenSource();
+  res.json({
+    ok: true,
+    customAiTokenConfigured: tokenSource !== 'none',
+    customAiTokenSource: tokenSource,
+  });
+});
+
+app.delete('/api/settings/custom-ai-token', (req: Request, res: Response) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ ok: false, error: '不允許跨來源修改伺服器設定' });
+  }
+  runtimeCustomAiToken = '';
+  const tokenSource = getCustomAiTokenSource();
+  res.json({
+    ok: true,
+    customAiTokenConfigured: tokenSource !== 'none',
+    customAiTokenSource: tokenSource,
   });
 });
 

@@ -140,7 +140,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState(true);
-  const [customAiTokenConfigured, setCustomAiTokenConfigured] = useState(false);
+  const [customAiTokenSource, setCustomAiTokenSource] = useState<'runtime' | 'env' | 'none'>('none');
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<DramaProject | null>(null);
 
@@ -206,15 +206,27 @@ export default function App() {
 
     fetch('/api/health')
       .then((r) => r.json())
-      .then((d: { geminiConfigured?: boolean; customAiTokenConfigured?: boolean }) => {
-        if (!mounted) return;
-        if (typeof d.geminiConfigured === 'boolean') {
-          setGeminiConfigured(d.geminiConfigured);
+      .then(
+        (d: {
+          geminiConfigured?: boolean;
+          customAiTokenConfigured?: boolean;
+          customAiTokenSource?: 'runtime' | 'env' | 'none';
+        }) => {
+          if (!mounted) return;
+          if (typeof d.geminiConfigured === 'boolean') {
+            setGeminiConfigured(d.geminiConfigured);
+          }
+          if (
+            d.customAiTokenSource === 'runtime' ||
+            d.customAiTokenSource === 'env' ||
+            d.customAiTokenSource === 'none'
+          ) {
+            setCustomAiTokenSource(d.customAiTokenSource);
+          } else if (typeof d.customAiTokenConfigured === 'boolean') {
+            setCustomAiTokenSource(d.customAiTokenConfigured ? 'env' : 'none');
+          }
         }
-        if (typeof d.customAiTokenConfigured === 'boolean') {
-          setCustomAiTokenConfigured(d.customAiTokenConfigured);
-        }
-      })
+      )
       .catch(() => {});
 
     return () => {
@@ -785,7 +797,8 @@ export default function App() {
                 <SettingsView
                   settings={settings}
                   geminiConfigured={geminiConfigured}
-                  customAiTokenConfigured={customAiTokenConfigured}
+                  customAiTokenSource={customAiTokenSource}
+                  onCustomAiTokenSourceChange={setCustomAiTokenSource}
                   theme={theme}
                   onUpdateSettings={handleUpdateSettings}
                   onChangeTheme={handleSetTheme}
