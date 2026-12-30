@@ -51,7 +51,7 @@ export const DEFAULT_AI_SETTINGS: AIProviderSettings = {
   model: 'gemini-helium',
   ttsModel: 'gemini-3.8-flash-lite-tts',
   defaultLanguage: 'zh-TW',
-  timeoutMs: 60000,
+  timeoutMs: 120000,
   customHeadersJson: '{}',
   comfyServerUrl: 'http://127.0.0.1:8188',
   activeImageWorkflowId: 'wf_default_sdxl',

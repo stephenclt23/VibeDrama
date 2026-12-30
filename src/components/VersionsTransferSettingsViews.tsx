@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Download,
@@ -473,6 +473,28 @@ export function SettingsView({
   const [showToken, setShowToken] = useState(false);
   const [savingToken, setSavingToken] = useState(false);
   const [tokenStatusMsg, setTokenStatusMsg] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [timeoutSecInput, setTimeoutSecInput] = useState(() =>
+    String(Math.round((settings.timeoutMs || 120000) / 1000))
+  );
+
+  useEffect(() => {
+    setTimeoutSecInput(String(Math.round((settings.timeoutMs || 120000) / 1000)));
+  }, [settings.timeoutMs]);
+
+  const applyTimeoutSec = (sec: number) => {
+    const clamped = Math.min(600, Math.max(5, Math.round(sec)));
+    setTimeoutSecInput(String(clamped));
+    onUpdateSettings({ timeoutMs: clamped * 1000 });
+  };
+
+  const commitTimeoutInput = () => {
+    const parsed = Number(timeoutSecInput.trim());
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setTimeoutSecInput(String(Math.round((settings.timeoutMs || 120000) / 1000)));
+      return;
+    }
+    applyTimeoutSec(parsed);
+  };
 
   const saveTokenToServer = async (rawToken: string) => {
     const res = await postJson<{
@@ -803,20 +825,55 @@ export function SettingsView({
             </select>
           </div>
           <div>
-            <label className="mb-1.5 block text-xs text-slate-600 dark:text-slate-400">逾時上限（毫秒）</label>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label className="block text-xs text-slate-600 dark:text-slate-400">
+                逾時上限（秒，5–600）
+              </label>
+              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {Math.round((settings.timeoutMs || 120000) / 1000)}s
+              </span>
+            </div>
             <input
               type="number"
-              min={5000}
-              max={180000}
-              step={5000}
-              value={settings.timeoutMs}
-              onChange={(e) =>
-                onUpdateSettings({
-                  timeoutMs: Math.min(180000, Math.max(5000, Number(e.target.value) || 60000)),
-                })
-              }
-              className="w-full rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100 tabular-nums"
+              min={5}
+              max={600}
+              step={10}
+              value={timeoutSecInput}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setTimeoutSecInput(raw);
+                const parsed = Number(raw);
+                if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 5 && parsed <= 600) {
+                  onUpdateSettings({ timeoutMs: Math.round(parsed) * 1000 });
+                }
+              }}
+              onBlur={commitTimeoutInput}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-full rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100 tabular-nums focus:border-[#E5A93B] focus:outline-none"
             />
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {[60, 120, 180, 300, 600].map((sec) => {
+                const active = Math.round((settings.timeoutMs || 120000) / 1000) === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => applyTimeoutSec(sec)}
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors tabular-nums ${
+                      active
+                        ? 'border-[#E5A93B]/70 bg-[#E5A93B]/15 text-[#9A6700] dark:text-[#E5A93B]'
+                        : 'border-slate-200 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] text-slate-600 dark:text-slate-400 hover:border-slate-400/80 dark:hover:border-white/25 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {sec}s
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 

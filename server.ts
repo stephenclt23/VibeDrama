@@ -179,6 +179,16 @@ function buildCustomAIHeaders(
   };
 }
 
+const DEFAULT_AI_TIMEOUT_MS = 120000;
+const MIN_AI_TIMEOUT_MS = 5000;
+const MAX_AI_TIMEOUT_MS = 600000;
+
+function resolveTimeoutMs(raw?: number): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return DEFAULT_AI_TIMEOUT_MS;
+  return Math.min(Math.max(Math.round(num), MIN_AI_TIMEOUT_MS), MAX_AI_TIMEOUT_MS);
+}
+
 async function runTextAI(params: {
   config?: CustomAIConfigPayload;
   systemInstruction: string;
@@ -187,7 +197,7 @@ async function runTextAI(params: {
   expectJson?: boolean;
 }): Promise<string> {
   const provider = params.config?.provider || 'gemini';
-  const timeoutMs = Math.min(Math.max(Number(params.config?.timeoutMs) || 60000, 5000), 180000);
+  const timeoutMs = resolveTimeoutMs(params.config?.timeoutMs);
 
   if (provider === 'openai-compatible' || provider === 'ollama') {
     const baseRaw =
@@ -278,7 +288,8 @@ async function runTextAI(params: {
 
 function formatErrorMessage(err: unknown): string {
   if (err instanceof Error) {
-    if (err.name === 'AbortError') return '連線逾時，請檢查端點狀態或增加逾時秒數';
+    if (err.name === 'AbortError')
+      return '連線逾時，請檢查端點狀態、模型名稱，或至「設定 → 逾時上限」提高秒數';
     return err.message;
   }
   return '發生未預期的伺服器錯誤';
@@ -967,7 +978,7 @@ ${projectContext ? `\n【目前開啟專案脈絡】\n${projectContext}` : ''}`;
         config?.model?.trim() ||
         (provider === 'ollama' ? 'qwen2.5:14b' : 'gpt-4o-mini');
 
-      const timeoutMs = Math.min(Math.max(Number(config?.timeoutMs) || 60000, 5000), 180000);
+      const timeoutMs = resolveTimeoutMs(config?.timeoutMs);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
