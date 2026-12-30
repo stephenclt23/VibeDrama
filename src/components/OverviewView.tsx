@@ -5,6 +5,7 @@ import {
   AUDIENCE_GENDER_OPTIONS,
   BACKGROUND_PRESETS,
   CREATION_LANGUAGE_OPTIONS,
+  CUSTOM_OPTION_LABEL,
   ENDING_PRESETS,
   PROJECT_CATEGORIES,
   PROJECT_STATUS_OPTIONS,
@@ -68,6 +69,10 @@ export function OverviewView({
     setGenerating(true);
     setError('');
     try {
+      const resolvedBackground =
+        background.trim() && background.trim() !== CUSTOM_OPTION_LABEL
+          ? background.trim()
+          : BACKGROUND_PRESETS[0];
       const res = await postJson<{
         ok: boolean;
         data: {
@@ -114,7 +119,7 @@ export function OverviewView({
       }>('/api/ai/premise-expand', {
         premise: premise.trim(),
         style,
-        background,
+        background: resolvedBackground,
         episodeCount,
         aspectRatio,
         episodeDurationSec: durationSec,
@@ -142,7 +147,7 @@ export function OverviewView({
         synopsis: d.synopsis || '',
         tone: d.tone || '',
         visualStyle: d.visualStyle || style,
-        worldBackground: d.worldBackground || background,
+        worldBackground: d.worldBackground || resolvedBackground,
         episodeCount,
         aspectRatio,
         episodeDurationSec: durationSec,
@@ -260,20 +265,13 @@ export function OverviewView({
                 ))}
               </select>
             </div>
-            <div>
-              <label className="mb-1.5 block text-xs text-slate-600 dark:text-slate-400">時代與背景</label>
-              <select
-                value={background}
-                onChange={(e) => setBackground(e.target.value)}
-                className="w-full rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-[#E5A93B] focus:outline-none"
-              >
-                {BACKGROUND_PRESETS.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <PresetSelectWithCustom
+              label="時代與背景"
+              options={BACKGROUND_PRESETS}
+              value={background}
+              onChange={setBackground}
+              placeholder="輸入自定義時代與背景…"
+            />
             <div>
               <label className="mb-1.5 block text-xs text-slate-600 dark:text-slate-400">總集數</label>
               <input

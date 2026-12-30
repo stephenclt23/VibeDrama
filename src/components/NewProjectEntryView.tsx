@@ -225,20 +225,13 @@ export function NewProjectEntryView({
           onChange={setStyle}
           placeholder="輸入自定義視覺風格…"
         />
-        <div className="space-y-1.5">
-          <label className="block text-xs text-slate-600 dark:text-slate-400">時代與背景</label>
-          <select
-            value={background}
-            onChange={(e) => setBackground(e.target.value)}
-            className="w-full rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-[#E5A93B] focus:outline-none"
-          >
-            {BACKGROUND_PRESETS.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
-        </div>
+        <PresetSelectWithCustom
+          label="時代與背景"
+          options={BACKGROUND_PRESETS}
+          value={background}
+          onChange={setBackground}
+          placeholder="輸入自定義時代與背景…"
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -374,6 +367,7 @@ export function NewProjectEntryView({
     try {
       const resolvedCategory = resolveCustomValue(category, '都市');
       const resolvedStyle = resolveCustomValue(style, '写实电影');
+      const resolvedBackground = resolveCustomValue(background, BACKGROUND_PRESETS[0]);
       const resolvedAge = resolveCustomValue(audienceAge, '全龄');
       const resolvedTone = resolveCustomValue(tone, '爽');
       const resolvedEnding = resolveCustomValue(endingType, 'HE 好结局');
@@ -427,7 +421,7 @@ export function NewProjectEntryView({
         premise: premise.trim(),
         category: resolvedCategory,
         style: resolvedStyle,
-        background,
+        background: resolvedBackground,
         audienceGender,
         audienceAge: resolvedAge,
         tone: resolvedTone,
@@ -470,7 +464,7 @@ export function NewProjectEntryView({
         synopsis: d.synopsis || '',
         tone: d.tone || resolvedTone,
         visualStyle: d.visualStyle || resolvedStyle,
-        worldBackground: d.worldBackground || background,
+        worldBackground: d.worldBackground || resolvedBackground,
         audienceGender,
         audienceAge: resolvedAge,
         endingType: resolvedEnding,
@@ -550,6 +544,7 @@ export function NewProjectEntryView({
     const now = new Date().toISOString();
     const resolvedCategory = resolveCustomValue(category, '都市');
     const resolvedStyle = resolveCustomValue(style, '写实电影');
+    const resolvedBackground = resolveCustomValue(background, BACKGROUND_PRESETS[0]);
     const resolvedAge = resolveCustomValue(audienceAge, '全龄');
     const resolvedTone = resolveCustomValue(tone, '爽');
     const resolvedEnding = resolveCustomValue(endingType, 'HE 好结局');
@@ -565,7 +560,7 @@ export function NewProjectEntryView({
       synopsis: '',
       tone: resolvedTone,
       visualStyle: resolvedStyle,
-      worldBackground: background,
+      worldBackground: resolvedBackground,
       audienceGender,
       audienceAge: resolvedAge,
       endingType: resolvedEnding,
@@ -645,6 +640,7 @@ export function NewProjectEntryView({
     try {
       const resolvedCategory = resolveCustomValue(category, '都市');
       const resolvedStyle = resolveCustomValue(style, '写实电影');
+      const resolvedBackground = resolveCustomValue(background, BACKGROUND_PRESETS[0]);
       const resolvedAge = resolveCustomValue(audienceAge, '全龄');
       const resolvedTone = resolveCustomValue(tone, '爽');
       const resolvedEnding = resolveCustomValue(endingType, 'HE 好结局');
@@ -690,7 +686,7 @@ export function NewProjectEntryView({
         synopsis: '',
         tone: resolvedTone,
         visualStyle: resolvedStyle,
-        worldBackground: background,
+        worldBackground: resolvedBackground,
         audienceGender,
         audienceAge: resolvedAge,
         endingType: resolvedEnding,

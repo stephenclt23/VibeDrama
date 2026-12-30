@@ -135,6 +135,7 @@ export const BACKGROUND_PRESETS = [
   '現代豪門商戰集團',
   '昭和復古喫茶街區',
   '校園青春與奇幻社團',
+  '自定义',
 ] as const;
 
 export interface AIProviderSettings {
