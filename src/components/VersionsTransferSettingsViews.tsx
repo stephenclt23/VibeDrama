@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import {
   Check,
   Download,
+  Eye,
+  EyeOff,
   GitBranch,
   History,
   Loader2,
@@ -10,6 +12,7 @@ import {
   RotateCcw,
   Sun,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   LANGUAGE_OPTIONS,
@@ -18,7 +21,12 @@ import {
   type LanguageCode,
   type ProjectVersion,
 } from '../types';
-import { buildApiConfig, postJson } from '../lib/api';
+import {
+  buildApiConfig,
+  getSessionCustomAiToken,
+  postJson,
+  setSessionCustomAiToken,
+} from '../lib/api';
 import type { ThemeMode } from '../lib/storage';
 import {
   generateProjectMarkdown,
@@ -448,6 +456,7 @@ export function TransferView({
 interface SettingsViewProps {
   settings: AIProviderSettings;
   geminiConfigured: boolean;
+  customAiTokenConfigured: boolean;
   theme: ThemeMode;
   onUpdateSettings: (patch: Partial<AIProviderSettings>) => void;
   onChangeTheme: (theme: ThemeMode) => void;
@@ -456,12 +465,20 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   geminiConfigured,
+  customAiTokenConfigured,
   theme,
   onUpdateSettings,
   onChangeTheme,
 }: SettingsViewProps) {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [tokenInput, setTokenInput] = useState(() => getSessionCustomAiToken());
+  const [showToken, setShowToken] = useState(false);
+
+  const handleTokenChange = (value: string) => {
+    setTokenInput(value);
+    setSessionCustomAiToken(value);
+  };
 
   const handleTest = async () => {
     setTesting(true);
@@ -597,6 +614,56 @@ export function SettingsView({
           </div>
         ) : (
           <div className="space-y-4 border-t border-slate-200/80 dark:border-white/6 pt-4">
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="block text-xs text-slate-600 dark:text-slate-400">
+                  Bearer Token（選填・僅保留於本次分頁記憶體）
+                </label>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {tokenInput.trim()
+                    ? '使用上方輸入的 Token'
+                    : customAiTokenConfigured
+                      ? '留空時使用伺服器 .env Token'
+                      : '未設定 Token'}
+                </span>
+              </div>
+              <div className="relative flex items-center">
+                <input
+                  type={showToken ? 'text' : 'password'}
+                  value={tokenInput}
+                  onChange={(e) => handleTokenChange(e.target.value)}
+                  placeholder="sk-... 或自訂閘道 Token（自動附加 Authorization: Bearer）"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full rounded-lg border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] py-2 pl-3 pr-20 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-[#E5A93B] focus:outline-none"
+                />
+                <div className="absolute right-2 flex items-center gap-1">
+                  {tokenInput && (
+                    <button
+                      type="button"
+                      onClick={() => handleTokenChange('')}
+                      aria-label="清除 Token"
+                      title="清除 Token"
+                      className="rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowToken((v) => !v)}
+                    aria-label={showToken ? '隱藏 Token' : '顯示 Token'}
+                    title={showToken ? '隱藏 Token' : '顯示 Token'}
+                    className="rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
+                  >
+                    {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                為保護金鑰，此欄位不會寫入瀏覽器本地儲存，重新整理頁面後需重新輸入；若需長期保存，請改設於伺服器 <code className="font-mono">CUSTOM_AI_API_TOKEN</code> 環境變數。
+              </p>
+            </div>
             <div>
               <label className="mb-1.5 block text-xs text-slate-600 dark:text-slate-400">
                 Base URL（含版本路徑，如 /v1）

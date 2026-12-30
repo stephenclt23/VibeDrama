@@ -1,5 +1,16 @@
 import type { AIProviderSettings, ComfyWorkflowDefinition, DramaProject, Episode, LanguageCode } from '../types';
 
+// Held strictly in JS memory for the current tab session (never persisted to browser storage)
+let sessionCustomAiToken = '';
+
+export function setSessionCustomAiToken(token: string): void {
+  sessionCustomAiToken = token.trim();
+}
+
+export function getSessionCustomAiToken(): string {
+  return sessionCustomAiToken;
+}
+
 export function buildApiConfig(settings: AIProviderSettings) {
   let customHeaders: Record<string, string> = {};
   try {
@@ -10,6 +21,8 @@ export function buildApiConfig(settings: AIProviderSettings) {
   } catch {
     customHeaders = {};
   }
+  const apiToken =
+    settings.provider === 'gemini' ? undefined : sessionCustomAiToken || undefined;
   return {
     provider: settings.provider,
     baseUrl: settings.baseUrl,
@@ -17,6 +30,7 @@ export function buildApiConfig(settings: AIProviderSettings) {
     ttsModel: settings.ttsModel,
     timeoutMs: settings.timeoutMs,
     customHeaders,
+    ...(apiToken ? { apiToken } : {}),
   };
 }
 

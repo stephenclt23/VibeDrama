@@ -140,6 +140,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState(true);
+  const [customAiTokenConfigured, setCustomAiTokenConfigured] = useState(false);
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<DramaProject | null>(null);
 
@@ -205,9 +206,13 @@ export default function App() {
 
     fetch('/api/health')
       .then((r) => r.json())
-      .then((d: { geminiConfigured?: boolean }) => {
-        if (mounted && typeof d.geminiConfigured === 'boolean') {
+      .then((d: { geminiConfigured?: boolean; customAiTokenConfigured?: boolean }) => {
+        if (!mounted) return;
+        if (typeof d.geminiConfigured === 'boolean') {
           setGeminiConfigured(d.geminiConfigured);
+        }
+        if (typeof d.customAiTokenConfigured === 'boolean') {
+          setCustomAiTokenConfigured(d.customAiTokenConfigured);
         }
       })
       .catch(() => {});
@@ -780,6 +785,7 @@ export default function App() {
                 <SettingsView
                   settings={settings}
                   geminiConfigured={geminiConfigured}
+                  customAiTokenConfigured={customAiTokenConfigured}
                   theme={theme}
                   onUpdateSettings={handleUpdateSettings}
                   onChangeTheme={handleSetTheme}

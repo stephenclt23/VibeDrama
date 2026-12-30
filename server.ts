@@ -31,6 +31,10 @@ app.use(express.json({ limit: '25mb' }));
 
 // Shared Gemini clients (server-side only; free/standard-tier models)
 const geminiApiKey = process.env.GEMINI_API_KEY || '';
+// Optional Bearer token for OpenAI-compatible / authenticated Ollama endpoints (server-side only)
+const customAiApiToken = (process.env.CUSTOM_AI_API_TOKEN || process.env.OPENAI_API_KEY || '')
+  .replace(/^Bearer\s+/i, '')
+  .trim();
 const ai = new GoogleGenAI({
   apiKey: geminiApiKey,
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
@@ -48,6 +52,7 @@ interface CustomAIConfigPayload {
   model?: string;
   ttsModel?: string;
   customHeaders?: Record<string, string>;
+  apiToken?: string;
   timeoutMs?: number;
 }
 
@@ -101,17 +106,53 @@ function extractJsonBlock(raw: string): string {
   return trimmed;
 }
 
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const BLOCKED_HEADERS = new Set([
+  'host',
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'cookie',
+  'proxy-authorization',
+]);
+
 function safeHeaderRecord(headers?: Record<string, string>): Record<string, string> {
   const clean: Record<string, string> = {};
   if (!headers || typeof headers !== 'object') return clean;
   for (const [k, v] of Object.entries(headers)) {
     const key = k.trim();
-    if (!key || typeof v !== 'string') continue;
+    if (!key || !HEADER_NAME_RE.test(key) || typeof v !== 'string') continue;
     const lk = key.toLowerCase();
-    if (lk === 'host' || lk === 'content-length') continue;
-    clean[key] = v;
+    if (BLOCKED_HEADERS.has(lk)) continue;
+    const safeValue = v.replace(/[\r\n]+/g, '').trim();
+    if (!safeValue) continue;
+    clean[key] = safeValue;
   }
   return clean;
+}
+
+function sanitizeBearerToken(raw?: string): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\r\n]+/g, '')
+    .replace(/^Bearer\s+/i, '')
+    .trim();
+}
+
+function buildCustomAIHeaders(
+  customHeaders?: Record<string, string>,
+  requestApiToken?: string
+): Record<string, string> {
+  const sanitized = safeHeaderRecord(customHeaders);
+  const hasAuthHeader = Object.keys(sanitized).some((k) => k.toLowerCase() === 'authorization');
+  const resolvedToken = sanitizeBearerToken(requestApiToken) || customAiApiToken;
+  if (!hasAuthHeader && resolvedToken) {
+    sanitized.Authorization = `Bearer ${resolvedToken}`;
+  }
+  return {
+    ...sanitized,
+    'Content-Type': 'application/json',
+  };
 }
 
 async function runTextAI(params: {
@@ -135,7 +176,7 @@ async function runTextAI(params: {
     const endpoint = `${baseUrl.toString().replace(/\/+$/, '')}/chat/completions`;
     const model =
       params.config?.model?.trim() || (provider === 'ollama' ? 'qwen2.5:14b' : 'gpt-4o-mini');
-    const customHeaders = safeHeaderRecord(params.config?.customHeaders);
+    const headers = buildCustomAIHeaders(params.config?.customHeaders, params.config?.apiToken);
 
     const bodyPayload: Record<string, unknown> = {
       model,
@@ -154,10 +195,7 @@ async function runTextAI(params: {
     try {
       const resp = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...customHeaders,
-        },
+        headers,
         body: JSON.stringify(bodyPayload),
         signal: controller.signal,
       });
@@ -227,6 +265,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     ok: true,
     geminiConfigured: Boolean(geminiApiKey),
+    customAiTokenConfigured: Boolean(customAiApiToken),
     availableTextModels: Array.from(ALLOWED_GEMINI_TEXT_MODELS),
     availableTtsModels: Array.from(ALLOWED_GEMINI_TTS_MODELS),
   });
@@ -869,28 +908,33 @@ ${projectContext ? `\n【目前開啟專案脈絡】\n${projectContext}` : ''}`;
         config?.model?.trim() ||
         (provider === 'ollama' ? 'qwen2.5:14b' : 'gpt-4o-mini');
 
-      const upstream = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...safeHeaderRecord(config?.customHeaders),
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'system', content: systemInstruction }, ...messages],
-          stream: false,
-        }),
-      });
-      if (!upstream.ok) {
-        throw new Error(`自訂端點錯誤 (${upstream.status})`);
+      const timeoutMs = Math.min(Math.max(Number(config?.timeoutMs) || 60000, 5000), 180000);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const upstream = await fetch(endpoint, {
+          method: 'POST',
+          headers: buildCustomAIHeaders(config?.customHeaders, config?.apiToken),
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'system', content: systemInstruction }, ...messages],
+            stream: false,
+          }),
+          signal: controller.signal,
+        });
+        if (!upstream.ok) {
+          throw new Error(`自訂端點錯誤 (${upstream.status})`);
+        }
+        const data = (await upstream.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const text = data?.choices?.[0]?.message?.content || '';
+        sendEvent({ type: 'delta', text });
+        sendEvent({ type: 'done' });
+        return res.end();
+      } finally {
+        clearTimeout(timer);
       }
-      const data = (await upstream.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const text = data?.choices?.[0]?.message?.content || '';
-      sendEvent({ type: 'delta', text });
-      sendEvent({ type: 'done' });
-      return res.end();
     }
 
     if (!geminiApiKey) {
