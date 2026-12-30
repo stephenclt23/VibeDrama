@@ -1,0 +1,6 @@
+{
+  "name": "劇影工坊 — AI 短劇生成工作室",
+  "description": "從一句話出發的 AI 短劇創作與半自動量產平台：支援劇本分鏡生成、角色場地道具管理、多語系字幕與 AI 配音、版本控制、外部 ComfyUI 工作流整合與短劇影片合成。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

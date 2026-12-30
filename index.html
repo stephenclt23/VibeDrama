@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>劇影工坊 — AI 短劇生成工作室</title>
+    <meta name="description" content="從一句話出發的 AI 短劇創作與半自動量產平台：支援劇本分鏡生成、角色場地道具管理、多語系字幕與 AI 配音、版本控制、外部 ComfyUI 工作流整合與短劇影片合成。" />
+    <meta property="og:title" content="劇影工坊 — AI 短劇生成工作室" />
+    <meta property="og:description" content="從一句話出發的 AI 短劇創作與半自動量產平台：支援劇本分鏡生成、角色場地道具管理、多語系字幕與 AI 配音、版本控制、外部 ComfyUI 工作流整合與短劇影片合成。" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('cinedraft_theme_v1');
+          if (t === 'light') {
+            document.documentElement.classList.remove('dark');
+            document.documentElement.style.colorScheme = 'light';
+          } else {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+          }
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
+  </head>
+  <body class="bg-[#F4F5F7] text-slate-900 antialiased selection:bg-[#E5A93B]/30 selection:text-slate-900 dark:bg-[#0B0D10] dark:text-[#ECEFF4] dark:selection:text-[#FCE7B2]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
