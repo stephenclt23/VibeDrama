@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  GripVertical,
   Layers,
   Loader2,
   Play,
@@ -70,6 +71,8 @@ export function ComfyUIView({
   const [onlyMappableNodes, setOnlyMappableNodes] = useState(true);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
 
   const activeWf = workflows.find((w) => w.id === selectedId) || workflows[0];
@@ -252,6 +255,26 @@ export function ComfyUIView({
       ...activeWf,
       updatedAt: new Date().toISOString(),
       params: activeWf.params.filter((p) => p.id !== paramId),
+    });
+  };
+
+  const reorderParams = (fromIdx: number, toIdx: number) => {
+    if (!activeWf || fromIdx === toIdx) return;
+    if (
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= activeWf.params.length ||
+      toIdx >= activeWf.params.length
+    ) {
+      return;
+    }
+    const nextParams = [...activeWf.params];
+    const [moved] = nextParams.splice(fromIdx, 1);
+    nextParams.splice(toIdx, 0, moved);
+    onSaveWorkflow({
+      ...activeWf,
+      updatedAt: new Date().toISOString(),
+      params: nextParams,
     });
   };
 
@@ -616,15 +639,81 @@ export function ComfyUIView({
                     尚未映射任何參數，請點擊上方「可用節點」挑選節點輸入，或按「新增參數映射」。
                   </div>
                 )}
-                {activeWf.params.map((p) => {
+                {activeWf.params.length > 1 && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    拖曳左側把手即可重新排序，下方「工作流測試執行」會同步依照此順序顯示全部參數。
+                  </p>
+                )}
+                {activeWf.params.map((p, idx) => {
                   const selectedNode = inspectedNodes.find((n) => n.nodeId === p.nodeId);
                   const availableKeys = selectedNode?.mappableInputs.map((i) => i.key) || [];
                   const hasCustomKey = p.inputKey && !availableKeys.includes(p.inputKey);
+                  const isDragging = dragIndex === idx;
+                  const isDropTarget =
+                    dragOverIndex === idx && dragIndex !== null && dragIndex !== idx;
                   return (
                     <div
                       key={p.id}
-                      className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200/80 dark:border-white/6 bg-[#F8F9FB] dark:bg-[#0B0D10] p-3 md:grid-cols-12"
+                      data-param-row="true"
+                      onDragStart={(e) => {
+                        setDragIndex(idx);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', String(idx));
+                      }}
+                      onDragOver={(e) => {
+                        if (dragIndex === null) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverIndex !== idx) setDragOverIndex(idx);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverIndex === idx) setDragOverIndex(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const fromRaw = e.dataTransfer.getData('text/plain');
+                        const fromIdx =
+                          dragIndex !== null
+                            ? dragIndex
+                            : fromRaw !== ''
+                              ? Number(fromRaw)
+                              : -1;
+                        if (Number.isInteger(fromIdx) && fromIdx >= 0) {
+                          reorderParams(fromIdx, idx);
+                        }
+                        setDragIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                      onDragEnd={(e) => {
+                        e.currentTarget.draggable = false;
+                        setDragIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                      className={`flex items-start gap-2 rounded-lg border p-3 transition-colors md:items-center ${
+                        isDragging
+                          ? 'opacity-45 border-[#E5A93B]/60 bg-[#E5A93B]/8'
+                          : isDropTarget
+                            ? 'border-[#E5A93B] bg-[#E5A93B]/10 ring-1 ring-[#E5A93B]/50'
+                            : 'border-slate-200/80 dark:border-white/6 bg-[#F8F9FB] dark:bg-[#0B0D10]'
+                      }`}
                     >
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          const row = e.currentTarget.closest<HTMLElement>('[data-param-row="true"]');
+                          if (row) row.draggable = true;
+                        }}
+                        onMouseUp={(e) => {
+                          const row = e.currentTarget.closest<HTMLElement>('[data-param-row="true"]');
+                          if (row) row.draggable = false;
+                        }}
+                        aria-label={`拖曳排序 ${p.label}`}
+                        title="拖曳排序"
+                        className="mt-1 shrink-0 cursor-grab rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 active:cursor-grabbing dark:text-slate-500 dark:hover:bg-white/10 dark:hover:text-slate-200 md:mt-0"
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </button>
+                      <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 md:grid-cols-12">
                       <input
                         value={p.label}
                         onChange={(e) => updateParam(p.id, { label: e.target.value })}
@@ -702,6 +791,7 @@ export function ComfyUIView({
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
+                      </div>
                     </div>
                   );
                 })}
@@ -710,8 +800,13 @@ export function ComfyUIView({
 
             {/* Test Runner */}
             <div className="rounded-xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#12161D] p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">工作流測試執行</h3>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">工作流測試執行</h3>
+                  <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    共 {activeWf.params.length} 項參數
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowPayload((s) => !s)}
@@ -721,31 +816,37 @@ export function ComfyUIView({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {activeWf.params.slice(0, 6).map((p) => (
-                  <div key={p.id} className={p.type === 'textarea' ? 'sm:col-span-2' : ''}>
-                    <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">{p.label}</label>
-                    {p.type === 'textarea' ? (
-                      <textarea
-                        rows={2}
-                        value={String(testValues[p.id] ?? p.defaultValue ?? '')}
-                        onChange={(e) =>
-                          setTestValues((prev) => ({ ...prev, [p.id]: e.target.value }))
-                        }
-                        className="w-full rounded-md border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-2.5 py-1.5 font-mono text-xs text-slate-800 dark:text-slate-200 focus:border-[#E5A93B] focus:outline-none"
-                      />
-                    ) : (
-                      <input
-                        value={String(testValues[p.id] ?? p.defaultValue ?? '')}
-                        onChange={(e) =>
-                          setTestValues((prev) => ({ ...prev, [p.id]: e.target.value }))
-                        }
-                        className="w-full rounded-md border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-2.5 py-1.5 font-mono text-xs text-slate-800 dark:text-slate-200 focus:border-[#E5A93B] focus:outline-none"
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
+              {activeWf.params.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-slate-300 dark:border-white/12 py-6 text-center text-xs text-slate-500">
+                  尚未設定任何映射參數，可先從上方加入節點輸入。
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {activeWf.params.map((p) => (
+                    <div key={p.id} className={p.type === 'textarea' ? 'sm:col-span-2' : ''}>
+                      <label className="mb-1 block text-[11px] text-slate-600 dark:text-slate-400">{p.label}</label>
+                      {p.type === 'textarea' ? (
+                        <textarea
+                          rows={2}
+                          value={String(testValues[p.id] ?? p.defaultValue ?? '')}
+                          onChange={(e) =>
+                            setTestValues((prev) => ({ ...prev, [p.id]: e.target.value }))
+                          }
+                          className="w-full rounded-md border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-2.5 py-1.5 font-mono text-xs text-slate-800 dark:text-slate-200 focus:border-[#E5A93B] focus:outline-none"
+                        />
+                      ) : (
+                        <input
+                          value={String(testValues[p.id] ?? p.defaultValue ?? '')}
+                          onChange={(e) =>
+                            setTestValues((prev) => ({ ...prev, [p.id]: e.target.value }))
+                          }
+                          className="w-full rounded-md border border-slate-300/80 dark:border-white/10 bg-[#F8F9FB] dark:bg-[#0B0D10] px-2.5 py-1.5 font-mono text-xs text-slate-800 dark:text-slate-200 focus:border-[#E5A93B] focus:outline-none"
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {showPayload && (
                 <pre className="max-h-60 overflow-auto rounded-lg bg-[#F8F9FB] dark:bg-[#0B0D10] p-3 font-mono text-[11px] text-slate-700 dark:text-slate-300">
